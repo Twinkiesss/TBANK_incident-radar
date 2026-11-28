@@ -5,7 +5,8 @@ import java.util.Locale;
 
 public enum OutputFormat {
     JSON("json"),
-    MARKDOWN("md");
+    MARKDOWN("md"),
+    ADOC("adoc");
 
     private final String extension;
 
@@ -17,11 +18,13 @@ public enum OutputFormat {
         return extension;
     }
 
-    public static OutputFormat parse(String value) throws CliException {
+    public static OutputFormat parse(String value) {
         String normalized = value == null ? "" : value.toLowerCase(Locale.ROOT).trim();
+
         return switch (normalized) {
             case "json" -> JSON;
             case "markdown", "md" -> MARKDOWN;
+            case "adoc", "asciidoc" -> ADOC;
             default -> throw new CliException("Unsupported output format: " + value);
         };
     }

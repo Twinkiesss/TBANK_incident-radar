@@ -51,7 +51,7 @@ public final class IncidentRadarCommand implements Callable<Integer> {
     @Option(
             names = {"--output-format", "-f"},
             defaultValue = "markdown",
-            description = "Report format: json or markdown.")
+            description = "Report format: json, markdown or adoc.")
     private @Nullable String outputFormat;
 
     @Option(
@@ -65,6 +65,12 @@ public final class IncidentRadarCommand implements Callable<Integer> {
     @Option(names = "--to", description = "End date inclusive (yyyy-MM-dd).")
     private @Nullable String to;
 
+    @Option(names = "--compare-from", description = "Comparison period start date inclusive.")
+    private @Nullable String compareFrom;
+
+    @Option(names = "--compare-to", description = "Comparison period end date inclusive.")
+    private @Nullable String compareTo;
+
     @Override
     public Integer call() {
         try {
@@ -75,6 +81,7 @@ public final class IncidentRadarCommand implements Callable<Integer> {
                 LOG.error("CLI error: {}", e.getMessage());
                 return 2;
             }
+
             throw new ParameterException(spec.commandLine(), e.getMessage(), e);
         }
     }
@@ -85,10 +92,11 @@ public final class IncidentRadarCommand implements Callable<Integer> {
 
         LocalDate fromDate = parseDate("--from", from);
         LocalDate toDate = parseDate("--to", to);
+        LocalDate comparisonFromDate = parseDate("--compare-from", compareFrom);
+        LocalDate comparisonToDate = parseDate("--compare-to", compareTo);
 
-        if (fromDate != null && toDate != null && !fromDate.isBefore(toDate)) {
-            throw new CliException("--from must be strictly before --to");
-        }
+        validatePeriod("--from", fromDate, "--to", toDate);
+        validateComparisonPeriod(fromDate, toDate, comparisonFromDate, comparisonToDate);
 
         validateOutputPath(format);
 
@@ -107,24 +115,69 @@ public final class IncidentRadarCommand implements Callable<Integer> {
         LOG.info("Resolved {} source(s)", sources.size());
 
         LogParser parser = new LogParser();
+
+        Statistics statistics = calculateStatistics(sources, reader, parser, fromDate, toDate);
+
+        Statistics comparisonStatistics = null;
+        if (comparisonFromDate != null) {
+            comparisonStatistics = calculateStatistics(sources, reader, parser, comparisonFromDate, comparisonToDate);
+        }
+
+        String report = new ReportGenerator().generate(statistics, sources, format, comparisonStatistics);
+
+        if (outputPath == null) {
+            System.out.print(report);
+        } else {
+            new ReportWriter().write(outputPath, report);
+            LOG.info("Report saved to {}", outputPath);
+        }
+
+        LOG.info("Total requests: {}", statistics.totalRequestsCount());
+    }
+
+    private Statistics calculateStatistics(
+            List<String> sources,
+            SourceReader reader,
+            LogParser parser,
+            @Nullable LocalDate fromDate,
+            @Nullable LocalDate toDate) {
         Stream<String> linesStream = sources.stream().flatMap(reader::read);
 
         try (linesStream) {
-            Statistics stats = Statistics.calculate(linesStream
+            return Statistics.calculate(linesStream
                     .map(parser::parseLine)
                     .flatMap(Optional::stream)
                     .filter(DateFilter.inRange(fromDate, toDate)));
+        }
+    }
 
-            String report = new ReportGenerator().generate(stats, sources, format);
+    private void validateComparisonPeriod(
+            @Nullable LocalDate fromDate,
+            @Nullable LocalDate toDate,
+            @Nullable LocalDate comparisonFromDate,
+            @Nullable LocalDate comparisonToDate) {
+        boolean comparisonStartPresent = comparisonFromDate != null;
+        boolean comparisonEndPresent = comparisonToDate != null;
 
-            if (outputPath == null) {
-                System.out.print(report);
-            } else {
-                new ReportWriter().write(outputPath, report);
-                LOG.info("Report saved to {}", outputPath);
-            }
+        if (comparisonStartPresent != comparisonEndPresent) {
+            throw new CliException("Both --compare-from and --compare-to must be specified");
+        }
 
-            LOG.info("Total requests: {}", stats.totalRequestsCount());
+        if (!comparisonStartPresent) {
+            return;
+        }
+
+        validatePeriod("--compare-from", comparisonFromDate, "--compare-to", comparisonToDate);
+
+        if (fromDate == null || toDate == null) {
+            throw new CliException("--from and --to are required when comparing periods");
+        }
+    }
+
+    private void validatePeriod(
+            String fromOption, @Nullable LocalDate fromDate, String toOption, @Nullable LocalDate toDate) {
+        if (fromDate != null && toDate != null && !fromDate.isBefore(toDate)) {
+            throw new CliException(fromOption + " must be strictly before " + toOption);
         }
     }
 

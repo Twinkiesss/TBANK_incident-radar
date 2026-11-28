@@ -13,7 +13,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Обязательные тесты: отчёты и коды возврата — blackbox-проверки CLI. */
 @DisplayName("MR3. Отчёты и коды возврата")
 class ReportAndExitCodeTest {
 
@@ -35,6 +34,7 @@ class ReportAndExitCodeTest {
         assertTrue(Files.exists(output));
 
         JsonNode report = OBJECT_MAPPER.readTree(Files.readString(output));
+
         assertTrue(report.get("files").isArray());
         assertTrue(report.has("totalRequestsCount"));
         assertTrue(report.get("responseSizeInBytes").has("average"));
@@ -42,6 +42,9 @@ class ReportAndExitCodeTest {
         assertTrue(report.get("responseSizeInBytes").has("p95"));
         assertTrue(report.get("resources").isArray());
         assertTrue(report.get("responseCodes").isObject());
+
+        assertTrue(report.get("requestsByDayOfWeek").isObject());
+        assertTrue(report.get("uniqueProtocols").isArray());
     }
 
     @Test
@@ -57,10 +60,46 @@ class ReportAndExitCodeTest {
         assertEquals(0, result.exitCode(), result.toString());
 
         String report = Files.readString(output);
+
         assertTrue(report.contains("# Incident Radar report"));
         assertTrue(report.contains("## Response codes"));
         assertTrue(report.contains("## Top resources"));
+        assertTrue(report.contains("## Requests by day of week"));
+        assertTrue(report.contains("## Unique protocols"));
         assertTrue(report.contains("|---"));
+    }
+
+    @Test
+    @DisplayName("AsciiDoc-отчёт создаётся с корректным расширением")
+    void adocReportIsGenerated(@TempDir Path tempDir) throws IOException {
+        Path output = tempDir.resolve("report.adoc");
+
+        var result = CliRunner.run(
+                "--path", SAMPLE_LOG.toString(),
+                "--output-format", "adoc",
+                "--output-path", output.toString());
+
+        assertEquals(0, result.exitCode(), result.toString());
+
+        String report = Files.readString(output);
+
+        assertTrue(report.contains("= Incident Radar report"));
+        assertTrue(report.contains("== Response codes"));
+        assertTrue(report.contains("|==="));
+    }
+
+    @Test
+    @DisplayName("Сравнение периодов добавляет отдельную таблицу")
+    void comparisonPeriodsAreReported() {
+        var result = CliRunner.run(
+                "--path", SAMPLE_LOG.toString(),
+                "--from", "2025-03-01",
+                "--to", "2025-03-02",
+                "--compare-from", "2025-03-03",
+                "--compare-to", "2025-03-04");
+
+        assertEquals(0, result.exitCode(), result.toString());
+        assertTrue(result.stdout().contains("## Period comparison"));
     }
 
     @Test

@@ -3,11 +3,15 @@ package academy.incidentradar.statistics;
 import academy.incidentradar.model.LogRecord;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collector;
 import java.util.stream.Stream;
@@ -22,16 +26,22 @@ public final class Statistics {
     private final Map<Integer, Long> responseCodes;
     private final List<ResourceCount> resources;
     private final ResponseSizeStatistics responseSizeInBytes;
+    private final Map<DayOfWeek, Long> requestsByDayOfWeek;
+    private final Set<String> uniqueProtocols;
 
     private Statistics(
             long totalRequestsCount,
             Map<Integer, Long> responseCodes,
             List<ResourceCount> resources,
-            ResponseSizeStatistics responseSizeInBytes) {
+            ResponseSizeStatistics responseSizeInBytes,
+            Map<DayOfWeek, Long> requestsByDayOfWeek,
+            Set<String> uniqueProtocols) {
         this.totalRequestsCount = totalRequestsCount;
         this.responseCodes = responseCodes;
         this.resources = resources;
         this.responseSizeInBytes = responseSizeInBytes;
+        this.requestsByDayOfWeek = requestsByDayOfWeek;
+        this.uniqueProtocols = uniqueProtocols;
     }
 
     public static Statistics calculate(Stream<LogRecord> records) {
@@ -61,28 +71,43 @@ public final class Statistics {
         return responseSizeInBytes;
     }
 
+    public Map<DayOfWeek, Long> requestsByDayOfWeek() {
+        return requestsByDayOfWeek;
+    }
+
+    public Set<String> uniqueProtocols() {
+        return uniqueProtocols;
+    }
+
     private static final class Accumulator {
 
         private long total;
         private final Map<Integer, Long> codes = new TreeMap<>();
         private final Map<String, Long> resourceCounts = new LinkedHashMap<>();
         private final List<Long> sizes = new ArrayList<>();
+        private final Map<DayOfWeek, Long> weekdayCounts = new EnumMap<>(DayOfWeek.class);
+        private final Set<String> protocols = new LinkedHashSet<>();
 
         private void add(LogRecord record) {
             total++;
             codes.merge(record.status(), 1L, Long::sum);
             resourceCounts.merge(record.resource(), 1L, Long::sum);
             sizes.add(record.bodyBytesSent());
+
+            weekdayCounts.merge(record.timestamp().getDayOfWeek(), 1L, Long::sum);
+            protocols.add(record.protocol());
         }
 
         private Accumulator combine(Accumulator other) {
             total += other.total;
 
             other.codes.forEach((code, count) -> codes.merge(code, count, Long::sum));
-
             other.resourceCounts.forEach((resource, count) -> resourceCounts.merge(resource, count, Long::sum));
+            other.weekdayCounts.forEach((day, count) -> weekdayCounts.merge(day, count, Long::sum));
 
             sizes.addAll(other.sizes);
+            protocols.addAll(other.protocols);
+
             return this;
         }
 
@@ -96,6 +121,11 @@ public final class Statistics {
                     .toList();
 
             Map<Integer, Long> sortedCodes = new LinkedHashMap<>(codes);
+            Map<DayOfWeek, Long> sortedWeekdays = new EnumMap<>(DayOfWeek.class);
+
+            for (DayOfWeek day : DayOfWeek.values()) {
+                sortedWeekdays.put(day, weekdayCounts.getOrDefault(day, 0L));
+            }
 
             ResponseSizeStatistics sizeStatistics;
 
@@ -118,7 +148,8 @@ public final class Statistics {
                 sizeStatistics = new ResponseSizeStatistics(round(average), max, round(p95));
             }
 
-            return new Statistics(total, sortedCodes, topResources, sizeStatistics);
+            return new Statistics(
+                    total, sortedCodes, topResources, sizeStatistics, sortedWeekdays, Set.copyOf(protocols));
         }
     }
 }
