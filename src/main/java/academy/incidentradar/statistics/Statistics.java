@@ -46,7 +46,11 @@ public final class Statistics {
 
     public static Statistics calculate(Stream<LogRecord> records) {
         return records.collect(
-                Collector.of(Accumulator::new, Accumulator::add, Accumulator::combine, Accumulator::finish));
+                Collector.of(Statistics::newAccumulator, Accumulator::add, Accumulator::combine, Accumulator::finish));
+    }
+
+    public static Accumulator newAccumulator() {
+        return new Accumulator();
     }
 
     private static double round(double value) {
@@ -79,39 +83,53 @@ public final class Statistics {
         return uniqueProtocols;
     }
 
-    private static final class Accumulator {
+    public static final class Accumulator {
 
         private long total;
+
         private final Map<Integer, Long> codes = new TreeMap<>();
+
         private final Map<String, Long> resourceCounts = new LinkedHashMap<>();
+
         private final List<Long> sizes = new ArrayList<>();
+
         private final Map<DayOfWeek, Long> weekdayCounts = new EnumMap<>(DayOfWeek.class);
+
         private final Set<String> protocols = new LinkedHashSet<>();
 
-        private void add(LogRecord record) {
+        private Accumulator() {}
+
+        public void add(LogRecord record) {
             total++;
+
             codes.merge(record.status(), 1L, Long::sum);
+
             resourceCounts.merge(record.resource(), 1L, Long::sum);
+
             sizes.add(record.bodyBytesSent());
 
             weekdayCounts.merge(record.timestamp().getDayOfWeek(), 1L, Long::sum);
+
             protocols.add(record.protocol());
         }
 
-        private Accumulator combine(Accumulator other) {
+        public Accumulator combine(Accumulator other) {
             total += other.total;
 
             other.codes.forEach((code, count) -> codes.merge(code, count, Long::sum));
+
             other.resourceCounts.forEach((resource, count) -> resourceCounts.merge(resource, count, Long::sum));
+
             other.weekdayCounts.forEach((day, count) -> weekdayCounts.merge(day, count, Long::sum));
 
             sizes.addAll(other.sizes);
+
             protocols.addAll(other.protocols);
 
             return this;
         }
 
-        private Statistics finish() {
+        public Statistics finish() {
             List<ResourceCount> topResources = resourceCounts.entrySet().stream()
                     .map(entry -> new ResourceCount(entry.getKey(), entry.getValue()))
                     .sorted(Comparator.comparingLong(ResourceCount::count)
@@ -121,6 +139,7 @@ public final class Statistics {
                     .toList();
 
             Map<Integer, Long> sortedCodes = new LinkedHashMap<>(codes);
+
             Map<DayOfWeek, Long> sortedWeekdays = new EnumMap<>(DayOfWeek.class);
 
             for (DayOfWeek day : DayOfWeek.values()) {
@@ -135,14 +154,17 @@ public final class Statistics {
                 sizes.sort(Long::compareTo);
 
                 double sum = 0.0;
+
                 for (long size : sizes) {
                     sum += size;
                 }
 
                 double average = sum / sizes.size();
+
                 long max = sizes.get(sizes.size() - 1);
 
                 int p95Index = (int) Math.ceil(P95_QUANTILE * sizes.size()) - 1;
+
                 double p95 = sizes.get(p95Index);
 
                 sizeStatistics = new ResponseSizeStatistics(round(average), max, round(p95));
