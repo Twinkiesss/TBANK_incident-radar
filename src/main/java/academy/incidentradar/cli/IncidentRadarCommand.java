@@ -85,20 +85,25 @@ public final class IncidentRadarCommand implements Callable<Integer> {
                 LOG.error("CLI error: {}", e.getMessage());
                 return 2;
             }
+
             throw new ParameterException(spec.commandLine(), e.getMessage(), e);
         }
     }
 
     private void run() {
         String pathValue = requireNonNull(path, "--path");
+
         OutputFormat format = OutputFormat.parse(requireNonNull(outputFormat, "--output-format"));
 
         LocalDate fromDate = parseDate("--from", from);
         LocalDate toDate = parseDate("--to", to);
+
         LocalDate comparisonFromDate = parseDate("--compare-from", comparisonFrom);
+
         LocalDate comparisonToDate = parseDate("--compare-to", comparisonTo);
 
         validatePeriod(fromDate, toDate, "--from", "--to");
+
         validateComparisonPeriod(fromDate, toDate, comparisonFromDate, comparisonToDate);
 
         validateOutputPath(format);
@@ -111,6 +116,7 @@ public final class IncidentRadarCommand implements Callable<Integer> {
         paths.addAll(additionalPaths);
 
         List<String> sources = new ArrayList<>();
+
         for (String inputPath : paths) {
             sources.addAll(resolver.resolve(inputPath));
         }
@@ -120,6 +126,7 @@ public final class IncidentRadarCommand implements Callable<Integer> {
         LogParser parser = new LogParser();
 
         Period mainPeriod = new Period(fromDate, toDate);
+
         @Nullable
         Period comparisonPeriod = comparisonFromDate == null ? null : new Period(comparisonFromDate, comparisonToDate);
 
@@ -127,6 +134,7 @@ public final class IncidentRadarCommand implements Callable<Integer> {
                 calculateStatistics(sources, reader, parser, mainPeriod, comparisonPeriod);
 
         Statistics statistics = statisticsByPeriod.get(mainPeriod);
+
         if (statistics == null) {
             throw new IllegalStateException("Main period statistics were not calculated");
         }
@@ -153,39 +161,26 @@ public final class IncidentRadarCommand implements Callable<Integer> {
             Period mainPeriod,
             @Nullable Period comparisonPeriod) {
 
-        Map<Period, Statistics.Accumulator> accumulators = new LinkedHashMap<>();
-        accumulators.put(mainPeriod, Statistics.newAccumulator());
+        Map<Period, Predicate<LogRecord>> filters = new LinkedHashMap<>();
+
+        filters.put(mainPeriod, DateFilter.inRange(mainPeriod.fromDate(), mainPeriod.toDate()));
 
         if (comparisonPeriod != null) {
-            accumulators.putIfAbsent(comparisonPeriod, Statistics.newAccumulator());
-        }
-
-        Map<Period, Predicate<LogRecord>> filters = new LinkedHashMap<>();
-        for (Period period : accumulators.keySet()) {
-            filters.put(period, DateFilter.inRange(period.fromDate(), period.toDate()));
+            filters.putIfAbsent(
+                    comparisonPeriod, DateFilter.inRange(comparisonPeriod.fromDate(), comparisonPeriod.toDate()));
         }
 
         try (Stream<String> linesStream = sources.stream().flatMap(reader::read)) {
-            linesStream.map(parser::parseLine).flatMap(Optional::stream).forEach(record -> {
-                for (Map.Entry<Period, Statistics.Accumulator> entry : accumulators.entrySet()) {
-                    Predicate<LogRecord> filter = filters.get(entry.getKey());
-                    if (filter != null && filter.test(record)) {
-                        entry.getValue().add(record);
-                    }
-                }
-            });
+
+            return Statistics.calculate(linesStream.map(parser::parseLine).flatMap(Optional::stream), filters);
         }
-
-        Map<Period, Statistics> result = new LinkedHashMap<>();
-        accumulators.forEach((period, accumulator) -> result.put(period, accumulator.finish()));
-
-        return result;
     }
 
     private static void validatePeriod(
             @Nullable LocalDate fromDate, @Nullable LocalDate toDate, String fromOption, String toOption) {
 
         if (fromDate != null && toDate != null && !fromDate.isBefore(toDate)) {
+
             throw new CliException(fromOption + " must be strictly before " + toOption);
         }
     }
@@ -201,6 +196,7 @@ public final class IncidentRadarCommand implements Callable<Integer> {
         }
 
         if (comparisonFromDate == null || comparisonToDate == null) {
+
             throw new CliException("--compare-from and --compare-to must be specified together");
         }
 
@@ -213,6 +209,7 @@ public final class IncidentRadarCommand implements Callable<Integer> {
 
     private void validateOutputPath(OutputFormat format) {
         Path out = outputPath;
+
         if (out == null) {
             return;
         }
@@ -229,12 +226,14 @@ public final class IncidentRadarCommand implements Callable<Integer> {
         }
 
         String name = fileName.toString().toLowerCase(Locale.ROOT);
+
         if (!name.endsWith(expected)) {
             throw new CliException("Output file extension must be " + expected + " for format " + format.name());
         }
     }
 
     private static @Nullable LocalDate parseDate(String option, @Nullable String value) {
+
         if (value == null || value.isBlank()) {
             return null;
         }
@@ -247,6 +246,7 @@ public final class IncidentRadarCommand implements Callable<Integer> {
     }
 
     private static String requireNonNull(@Nullable String value, String name) {
+
         if (value == null) {
             throw new CliException("Missing required argument: " + name);
         }

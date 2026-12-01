@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.stream.Collector;
 import java.util.stream.Stream;
 
@@ -36,6 +37,7 @@ public final class Statistics {
             ResponseSizeStatistics responseSizeInBytes,
             Map<DayOfWeek, Long> requestsByDayOfWeek,
             Set<String> uniqueProtocols) {
+
         this.totalRequestsCount = totalRequestsCount;
         this.responseCodes = responseCodes;
         this.resources = resources;
@@ -47,6 +49,55 @@ public final class Statistics {
     public static Statistics calculate(Stream<LogRecord> records) {
         return records.collect(
                 Collector.of(Statistics::newAccumulator, Accumulator::add, Accumulator::combine, Accumulator::finish));
+    }
+
+    public static <K> Map<K, Statistics> calculate(Stream<LogRecord> records, Map<K, Predicate<LogRecord>> filters) {
+
+        return records.collect(Collector.of(
+                () -> createAccumulators(filters),
+                (accumulators, record) -> {
+                    for (Map.Entry<K, Predicate<LogRecord>> filterEntry : filters.entrySet()) {
+
+                        if (filterEntry.getValue().test(record)) {
+                            Accumulator accumulator = accumulators.get(filterEntry.getKey());
+
+                            if (accumulator != null) {
+                                accumulator.add(record);
+                            }
+                        }
+                    }
+                },
+                (left, right) -> {
+                    for (Map.Entry<K, Accumulator> entry : right.entrySet()) {
+
+                        Accumulator accumulator = left.get(entry.getKey());
+
+                        if (accumulator != null) {
+                            accumulator.combine(entry.getValue());
+                        }
+                    }
+
+                    return left;
+                },
+                accumulators -> {
+                    Map<K, Statistics> result = new LinkedHashMap<>();
+
+                    for (Map.Entry<K, Accumulator> entry : accumulators.entrySet()) {
+
+                        result.put(entry.getKey(), entry.getValue().finish());
+                    }
+
+                    return result;
+                }));
+    }
+
+    private static <K> Map<K, Accumulator> createAccumulators(Map<K, Predicate<LogRecord>> filters) {
+
+        Map<K, Accumulator> accumulators = new LinkedHashMap<>();
+
+        filters.keySet().forEach(period -> accumulators.put(period, newAccumulator()));
+
+        return accumulators;
     }
 
     public static Accumulator newAccumulator() {
